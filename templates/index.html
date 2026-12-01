@@ -42,8 +42,23 @@
 
       <div class="controls-grid">
         <div class="control-group">
-          <label for="select-year">기준 연도 (단일 연도)</label>
+          <label for="select-period-mode">분석 기간 방식</label>
+          <select id="select-period-mode">
+            <option value="single" selected>특정 연도 (단일 연도)</option>
+            <option value="range">기간별 분석 (연도 범위 평균)</option>
+          </select>
+        </div>
+        <div class="control-group" id="single-year-group">
+          <label for="select-year">기준 연도</label>
           <select id="select-year"></select>
+        </div>
+        <div class="control-group hidden" id="range-year-group">
+          <label>분석 기간 (시작 ~ 끝)</label>
+          <div class="range-pair">
+            <select id="select-year-from" aria-label="시작 연도"></select>
+            <span>~</span>
+            <select id="select-year-to" aria-label="끝 연도"></select>
+          </div>
         </div>
         <div class="control-group">
           <label for="select-sex">청년 성별</label>
@@ -67,6 +82,23 @@
             <option value="A">연봉 (Annual)</option>
           </select>
         </div>
+        <div class="control-group">
+          <label for="select-wh-bonus">워홀 협정국 가산점</label>
+          <select id="select-wh-bonus">
+            <option value="5" selected>+5점 가산 (기본)</option>
+            <option value="3">+3점 가산</option>
+            <option value="10">+10점 가산</option>
+            <option value="0">0점 (가산 없음)</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="filter-bar">
+        <label class="toggle-wh">
+          <input type="checkbox" id="filter-complete-only" />
+          <span><strong>3대 지표(실업률·최저임금·임시직 비율)가 모두 있는 국가만 보기</strong></span>
+        </label>
+        <span class="bonus-info-pill" id="wh-bonus-pill">워홀 협정국 가산점: +5점 적용 중</span>
       </div>
 
       <div class="weights-box">

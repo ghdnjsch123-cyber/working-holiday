@@ -252,51 +252,103 @@ def _normalize_score(val, min_v, max_v, higher_is_better=True):
     return max(0.0, min(100.0, ratio * 100.0))
 
 
+def _avg(values):
+    valid = [v for v in values if v is not None]
+    return sum(valid) / len(valid) if valid else None
+
+
+def _build_labor_market_for_years(dataset, code, years, sex):
+    """단일 연도 또는 기간(연도 리스트)의 노동시장 지표를 집계한다."""
+    emps, unes, lfs = [], [], []
+    unemp_rates, emp_shares = [], []
+
+    for y in years:
+        lm = _build_labor_market(dataset["lfs"].get((code, y, sex)))
+        if not lm:
+            continue
+        if lm["employed_thousands"] is not None:
+            emps.append(lm["employed_thousands"])
+        if lm["unemployed_thousands"] is not None:
+            unes.append(lm["unemployed_thousands"])
+        if lm["labour_force_thousands"] is not None:
+            lfs.append(lm["labour_force_thousands"])
+        if lm["unemployment_rate"] is not None:
+            unemp_rates.append(lm["unemployment_rate"])
+        if lm["employment_share_in_lf"] is not None:
+            emp_shares.append(lm["employment_share_in_lf"])
+
+    if not (emps or unes or lfs or unemp_rates):
+        return None
+
+    return {
+        "age_group": "15-29",
+        "employed_thousands": round(_avg(emps), 2) if emps else None,
+        "unemployed_thousands": round(_avg(unes), 2) if unes else None,
+        "labour_force_thousands": round(_avg(lfs), 2) if lfs else None,
+        "unemployment_rate": round(_avg(unemp_rates), 2) if unemp_rates else None,
+        "employment_share_in_lf": round(_avg(emp_shares), 2) if emp_shares else None,
+    }
+
+
 def _build_country_entry(
     dataset,
     code,
     meta,
-    year,
+    years,
+    period_label,
     sex,
     wage_unit,
     pay_period,
     w_cfg,
     ranges,
     temp_preference,
+    wh_bonus,
 ):
-    """단일 국가의 특정 연도 지표를 정제하고 정규화 점수를 계산한다."""
+    """단일 국가의 특정 연도(또는 기간) 지표를 정제하고 정규화 점수 + 워홀 가산점을 계산한다."""
     u_min, u_max = ranges["unemp"]
     w_min, w_max = ranges["wage"]
     t_min, t_max = ranges["temp"]
 
     notes = []
-    labor_market = _build_labor_market(dataset["lfs"].get((code, year, sex)))
+    labor_market = _build_labor_market_for_years(dataset, code, years, sex)
     if not labor_market:
-        notes.append(f"{year}년 청년 노동시장(15~29세) 데이터가 없습니다.")
+        notes.append(f"{period_label} 청년 노동시장(15~29세) 데이터가 없습니다.")
 
-    mw_entry = dataset["min_wage"].get((code, year, wage_unit, pay_period))
-    if mw_entry:
+    mw_vals = []
+    base_year = "2025"
+    for y in years:
+        mw_entry = dataset["min_wage"].get((code, y, wage_unit, pay_period))
+        if mw_entry and mw_entry["value"] is not None:
+            mw_vals.append(mw_entry["value"])
+            base_year = mw_entry["price_base_year"]
+
+    if mw_vals:
         minimum_wage = {
-            "value": mw_entry["value"],
+            "value": round(_avg(mw_vals), 2),
             "unit": wage_unit,
             "pay_period": pay_period,
-            "price_base_year": mw_entry["price_base_year"],
+            "price_base_year": base_year,
         }
     else:
         minimum_wage = {
             "value": None,
             "unit": wage_unit,
             "pay_period": pay_period,
-            "price_base_year": "2025",
+            "price_base_year": base_year,
         }
         if not meta["has_min_wage"]:
             notes.append("법정 최저임금 제도가 없는 국가입니다 (null 처리).")
         else:
-            notes.append(f"{year}년 최저임금 데이터가 없습니다.")
+            notes.append(f"{period_label} 최저임금 데이터가 없습니다.")
 
-    temp_rate = dataset["temp_emp"].get((code, year))
+    temp_vals = [
+        dataset["temp_emp"].get((code, y))
+        for y in years
+        if dataset["temp_emp"].get((code, y)) is not None
+    ]
+    temp_rate = round(_avg(temp_vals), 2) if temp_vals else None
     if temp_rate is None:
-        notes.append(f"{year}년 청년 임시직 비율(15~24세) 데이터가 없습니다.")
+        notes.append(f"{period_label} 청년 임시직 비율(15~24세) 데이터가 없습니다.")
 
     sub_scores = {
         "unemployment": _normalize_score(
@@ -326,7 +378,16 @@ def _build_country_entry(
             weighted_sum += sub * w_cfg[key]
             active_weight += w_cfg[key]
 
-    final_score = round(weighted_sum / active_weight, 1) if active_weight > 0 else None
+    base_score = round(weighted_sum / active_weight, 1) if active_weight > 0 else None
+    applied_bonus = round(wh_bonus, 1) if (meta["is_wh_partner"] and base_score is not None and wh_bonus > 0) else 0.0
+    final_score = round(min(100.0, base_score + applied_bonus), 1) if base_score is not None else None
+
+    has_all_data = (
+        labor_market is not None
+        and labor_market["unemployment_rate"] is not None
+        and minimum_wage["value"] is not None
+        and temp_rate is not None
+    )
 
     return {
         "code": code,
@@ -334,12 +395,15 @@ def _build_country_entry(
         "name_ko": meta["name_ko"],
         "is_wh_partner": meta["is_wh_partner"],
         "has_min_wage": meta["has_min_wage"],
+        "has_all_data": has_all_data,
         "labor_market": labor_market,
         "minimum_wage": minimum_wage,
         "temporary_employment": {
             "age_group": "15-24",
             "rate": temp_rate,
         },
+        "base_score": base_score,
+        "wh_bonus_applied": applied_bonus,
         "score": final_score,
         "notes": notes,
     }
@@ -382,24 +446,54 @@ def compare_countries(
     dataset,
     country_codes,
     year="2025",
+    year_from=None,
+    year_to=None,
     sex="_T",
     wage_unit="USD_PPP",
     pay_period="H",
     weights=None,
     temp_preference="higher",
     all_oecd=False,
+    complete_only=False,
+    wh_bonus=5.0,
 ):
     """
-    선택된 국가(또는 한국 제외 전체 OECD 국가)들의 특정 연도 지표를 통합하고
-    한국(KOR) 기준 대비 차이 및 0~100 점수를 계산하여 규격 JSON으로 반환한다.
+    선택된 국가(또는 한국 제외 전체 OECD 국가)들의 단일 연도 또는 기간별 지표를 통합하고
+    한국(KOR) 기준 대비 차이 및 0~100 점수(+워홀 협정국 가산점)를 계산하여 반환한다.
     """
     errors = list(dataset.get("errors", []))
+    available_years = sorted(dataset.get("years", []))
+
+    if year_from and year_to:
+        y1, y2 = str(year_from).strip(), str(year_to).strip()
+        if y1 > y2:
+            y1, y2 = y2, y1
+        target_years = [y for y in available_years if y1 <= y <= y2]
+        if not target_years:
+            target_years = [str(year)]
+            period_label = f"{year}년"
+            period_mode = "single"
+        else:
+            period_label = f"{y1}~{y2}년 평균" if y1 != y2 else f"{y1}년"
+            period_mode = "range" if y1 != y2 else "single"
+    else:
+        target_years = [str(year)]
+        period_label = f"{year}년"
+        period_mode = "single"
+
+    try:
+        wh_bonus_val = max(0.0, min(20.0, float(wh_bonus)))
+    except (TypeError, ValueError):
+        wh_bonus_val = 5.0
 
     if all_oecd:
         country_codes = [c for c in dataset["countries"].keys() if c != "KOR"]
     elif not country_codes:
         return {
             "year": year,
+            "period_mode": period_mode,
+            "period_label": period_label,
+            "wh_bonus": wh_bonus_val,
             "sex": sex,
             "wage_unit": wage_unit,
             "pay_period": pay_period,
@@ -420,22 +514,30 @@ def compare_countries(
         errors.append("가중치 합계는 0보다 커야 합니다. 기본 가중치(40:40:20)로 계산합니다.")
         w_cfg = default_weights
 
-    # 선택된 단일 연도의 전체 개별 OECD 국가 분포 기준 min/max 계산
+    # 선택된 연도(또는 기간)의 전체 개별 OECD 국가 분포 기준 min/max 계산
     all_codes = list(dataset["countries"].keys())
     all_unemp = []
     all_wages = []
     all_temps = []
 
     for c in all_codes:
-        lm = _build_labor_market(dataset["lfs"].get((c, year, sex)))
+        lm = _build_labor_market_for_years(dataset, c, target_years, sex)
         if lm and lm["unemployment_rate"] is not None:
             all_unemp.append(lm["unemployment_rate"])
-        mw = dataset["min_wage"].get((c, year, wage_unit, pay_period))
-        if mw and mw["value"] is not None:
-            all_wages.append(mw["value"])
-        te = dataset["temp_emp"].get((c, year))
-        if te is not None:
-            all_temps.append(te)
+        mw_vals = [
+            dataset["min_wage"][(c, y, wage_unit, pay_period)]["value"]
+            for y in target_years
+            if (c, y, wage_unit, pay_period) in dataset["min_wage"]
+        ]
+        if mw_vals:
+            all_wages.append(_avg(mw_vals))
+        t_vals = [
+            dataset["temp_emp"][(c, y)]
+            for y in target_years
+            if (c, y) in dataset["temp_emp"]
+        ]
+        if t_vals:
+            all_temps.append(_avg(t_vals))
 
     ranges = {
         "unemp": _min_max_range(all_unemp),
@@ -446,7 +548,7 @@ def compare_countries(
     kor_meta = dataset["countries"].get("KOR")
     baseline = (
         _build_country_entry(
-            dataset, "KOR", kor_meta, year, sex, wage_unit, pay_period, w_cfg, ranges, temp_preference
+            dataset, "KOR", kor_meta, target_years, period_label, sex, wage_unit, pay_period, w_cfg, ranges, temp_preference, 0.0
         )
         if kor_meta
         else None
@@ -466,17 +568,23 @@ def compare_countries(
             continue
 
         entry = _build_country_entry(
-            dataset, code, meta, year, sex, wage_unit, pay_period, w_cfg, ranges, temp_preference
+            dataset, code, meta, target_years, period_label, sex, wage_unit, pay_period, w_cfg, ranges, temp_preference, wh_bonus_val
         )
+        if complete_only and not entry["has_all_data"]:
+            continue
         entry["vs_korea"] = _compute_vs_korea(entry, baseline)
         results.append(entry)
 
     # 점수 높은 순 정렬 (점수 없는 국가는 뒤로)
     results.sort(key=lambda item: (item["score"] is not None, item["score"] or -1), reverse=True)
 
-    logger.info("[CALC] 지표 정제 및 점수 계산 완료 (대상 국가 수=%d)", len(results))
+    logger.info("[CALC] 지표 정제 및 점수 계산 완료 (대상 국가 수=%d, 기간=%s)", len(results), period_label)
     return {
         "year": year,
+        "period_mode": period_mode,
+        "period_label": period_label,
+        "wh_bonus": wh_bonus_val,
+        "complete_only": bool(complete_only),
         "sex": sex,
         "wage_unit": wage_unit,
         "pay_period": pay_period,

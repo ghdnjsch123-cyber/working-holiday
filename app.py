@@ -88,26 +88,42 @@ def api_compare():
 
     country_codes = payload.get("countries", [])
     all_oecd = bool(payload.get("all_oecd", False))
+    complete_only = bool(payload.get("complete_only", False))
+    wh_bonus = payload.get("wh_bonus", 5.0)
     year = str(payload.get("year", "2025")).strip()
+    year_from = payload.get("year_from")
+    year_to = payload.get("year_to")
     sex = str(payload.get("sex", "_T")).strip()
     wage_unit = str(payload.get("wage_unit", "USD_PPP")).strip()
     pay_period = str(payload.get("pay_period", "H")).strip()
     weights = payload.get("weights")
     temp_preference = str(payload.get("temp_preference", "higher")).strip()
 
-    logger.info("[REQUEST] POST /api/compare all_oecd=%s countries=%s year=%s", all_oecd, country_codes, year)
+    logger.info(
+        "[REQUEST] POST /api/compare all_oecd=%s complete_only=%s year=%s range=%s~%s wh_bonus=%s",
+        all_oecd,
+        complete_only,
+        year,
+        year_from,
+        year_to,
+        wh_bonus,
+    )
 
     try:
         result = compare_countries(
             DATASET,
             country_codes=country_codes,
             year=year,
+            year_from=year_from,
+            year_to=year_to,
             sex=sex,
             wage_unit=wage_unit,
             pay_period=pay_period,
             weights=weights,
             temp_preference=temp_preference,
             all_oecd=all_oecd,
+            complete_only=complete_only,
+            wh_bonus=wh_bonus,
         )
         status_code = 400 if (not result["countries"] and result["errors"]) else 200
         logger.info(

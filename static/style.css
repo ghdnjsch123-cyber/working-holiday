@@ -234,6 +234,57 @@ body {
   color: var(--text);
 }
 
+.range-pair {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.range-pair select {
+  flex: 1;
+}
+
+.filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  margin-bottom: 16px;
+  border-radius: 12px;
+  background: #f8fafc;
+  border: 1px solid var(--border);
+}
+
+.bonus-info-pill {
+  font-size: 12px;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid #99f6e4;
+}
+
+.wh-bonus-tag {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid #99f6e4;
+  margin-left: 4px;
+}
+
+.score-breakdown {
+  font-size: 10px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
 .weights-box {
   background: var(--surface-soft);
   border: 1px solid var(--border);

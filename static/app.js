@@ -77,8 +77,26 @@ function bindEvents() {
     el.addEventListener("change", runComparison);
   });
 
-  // 기준 연도 및 분석 조건 변경 시 해당 연도 단일 데이터로 즉시 재분석
-  ["select-year", "select-sex", "select-wage-unit", "select-pay-period", "select-temp-pref"].forEach((id) => {
+  // 분석 기간 모드 전환 (단일 연도 vs 기간별 평균)
+  document.getElementById("select-period-mode").addEventListener("change", (e) => {
+    const isRange = e.target.value === "range";
+    document.getElementById("single-year-group").classList.toggle("hidden", isRange);
+    document.getElementById("range-year-group").classList.toggle("hidden", !isRange);
+    runComparison();
+  });
+
+  // 기준 연도, 기간, 성별, 임금, 가산점, 전체데이터 필터 변경 시 즉시 재분석
+  [
+    "select-year",
+    "select-year-from",
+    "select-year-to",
+    "select-sex",
+    "select-wage-unit",
+    "select-pay-period",
+    "select-temp-pref",
+    "select-wh-bonus",
+    "filter-complete-only",
+  ].forEach((id) => {
     document.getElementById(id).addEventListener("change", runComparison);
   });
 
@@ -162,12 +180,23 @@ async function initCountries() {
     state.allCountries = data.countries || [];
     state.years = data.years || [];
 
-    const yearSelect = document.getElementById("select-year");
-    yearSelect.innerHTML = state.years
+    const yearOptions = state.years
       .map((y) => `<option value="${y}">${y}년</option>`)
       .join("");
+    const yearSelect = document.getElementById("select-year");
+    const yearFromSelect = document.getElementById("select-year-from");
+    const yearToSelect = document.getElementById("select-year-to");
+
+    yearSelect.innerHTML = yearOptions;
+    yearFromSelect.innerHTML = yearOptions;
+    yearToSelect.innerHTML = yearOptions;
+
     if (state.years.includes("2025")) {
       yearSelect.value = "2025";
+      yearToSelect.value = "2025";
+    }
+    if (state.years.includes("2020")) {
+      yearFromSelect.value = "2020";
     }
 
     logEvent("INIT", `국가 목록 로드 완료 (총 ${state.allCountries.length}개국)`);
@@ -221,26 +250,34 @@ function renderCountryChips() {
 
 async function runComparison() {
   const countries = Array.from(state.selectedCodes);
+  const periodMode = document.getElementById("select-period-mode").value;
   const year = document.getElementById("select-year").value;
+  const yearFrom = periodMode === "range" ? document.getElementById("select-year-from").value : null;
+  const yearTo = periodMode === "range" ? document.getElementById("select-year-to").value : null;
   const sex = document.getElementById("select-sex").value;
   const wageUnit = document.getElementById("select-wage-unit").value;
   const payPeriod = document.getElementById("select-pay-period").value;
   const tempPreference = document.getElementById("select-temp-pref").value;
+  const completeOnly = document.getElementById("filter-complete-only").checked;
+  const whBonus = Number(document.getElementById("select-wh-bonus").value);
   const weights = {
     unemployment: Number(document.getElementById("weight-unemp").value),
     min_wage: Number(document.getElementById("weight-wage").value),
     temp_emp: Number(document.getElementById("weight-temp").value),
   };
 
-  document.getElementById("active-year-badge").textContent = `${year}년 단일 연도 분석`;
+  const badgeText = periodMode === "range"
+    ? `${yearFrom <= yearTo ? yearFrom : yearTo}~${yearFrom <= yearTo ? yearTo : yearFrom}년 기간 분석`
+    : `${year}년 단일 연도 분석`;
+  document.getElementById("active-year-badge").textContent = badgeText;
+  document.getElementById("wh-bonus-pill").textContent =
+    whBonus > 0 ? `워홀 협정국 가산점: +${whBonus}점 적용 중` : "워홀 협정국 가산점: 미적용 (0점)";
 
   logEvent("COMPARE", "국가 비교 요청 시작", {
     allOecdMode: state.allOecdMode,
-    count: state.allOecdMode ? "ALL" : countries.length,
-    year,
-    sex,
-    wageUnit,
-    payPeriod,
+    completeOnly,
+    period: badgeText,
+    whBonus,
   });
 
   if (!state.allOecdMode && countries.length === 0) {
@@ -256,8 +293,12 @@ async function runComparison() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         all_oecd: state.allOecdMode,
+        complete_only: completeOnly,
+        wh_bonus: whBonus,
         countries,
         year,
+        year_from: yearFrom,
+        year_to: yearTo,
         sex,
         wage_unit: wageUnit,
         pay_period: payPeriod,
@@ -303,6 +344,8 @@ function renderResults(data) {
   const wageUnitLabel = data.wage_unit === "USD_PPP" ? "USD (PPP)" : "USD (환율)";
   const periodLabel = data.pay_period === "H" ? "시급" : "연봉";
 
+  const periodText = data.period_label || `${data.year}년`;
+
   // 대한민국 기준선 카드
   const kor = data.baseline;
   const korCard = document.getElementById("korea-baseline-card");
@@ -312,7 +355,7 @@ function renderResults(data) {
     const kTemp = kor.temporary_employment?.rate;
     korCard.innerHTML = `
       <div class="korea-head">
-        <div class="korea-title">🇰🇷 비교 기준: 대한민국 (KOR) · ${data.year}년 단일 연도</div>
+        <div class="korea-title">🇰🇷 비교 기준: 대한민국 (KOR) · ${periodText}</div>
         <span class="summary-meta">기준 종합점수 ${kor.score ?? "-"}점</span>
       </div>
       <div class="korea-metrics">
@@ -336,7 +379,7 @@ function renderResults(data) {
 
   document.getElementById("oecd-ref-bar").innerHTML = `
     <div class="ref-box">
-      <div class="ref-label">OECD 평균 청년 실업률 (${data.year}년)</div>
+      <div class="ref-label">OECD 평균 청년 실업률 (${periodText})</div>
       <div class="ref-value">${ref.unemployment_rate_avg !== null ? ref.unemployment_rate_avg + "%" : "-"}</div>
     </div>
     <div class="ref-box">
@@ -357,7 +400,7 @@ function renderResults(data) {
     ? `한국 대비 OECD ${state.expanded ? `전체 ${allItems.length}개국` : `상위 ${Math.min(TOP_LIMIT, allItems.length)}개국`}`
     : `선택 국가 비교 (${allItems.length}개국)`;
   document.getElementById("cards-subheading").textContent =
-    `${data.year}년 데이터만 반영 · 총 ${allItems.length}개국 중 ${visibleItems.length}개국 표시 중`;
+    `${periodText} 반영${data.complete_only ? " · 3대 지표 완비 국가만" : ""} · 총 ${allItems.length}개국 중 ${visibleItems.length}개국 표시 중`;
 
   const expandWrap = document.getElementById("expand-wrap");
   const expandBtn = document.getElementById("btn-toggle-expand");
@@ -390,17 +433,25 @@ function renderResults(data) {
         ? `<div class="card-notes">${c.notes.join("<br>")}</div>`
         : "";
 
+      const bonusTag = c.wh_bonus_applied > 0
+        ? `<span class="wh-bonus-tag">워홀 가산 +${c.wh_bonus_applied}점</span>`
+        : "";
+      const scoreDetail = c.wh_bonus_applied > 0 && c.base_score !== null
+        ? `<div class="score-breakdown">기본 ${c.base_score} +${c.wh_bonus_applied}</div>`
+        : "";
+
       return `
         <article class="country-card ${idx < 3 ? "top-rank" : ""}">
           <div class="card-top">
             <div>
-              <div class="card-rank">#${idx + 1} ${c.is_wh_partner ? "· 워홀 협정국" : ""}</div>
+              <div class="card-rank">#${idx + 1} ${c.is_wh_partner ? "· 워홀 협정국" : ""} ${bonusTag}</div>
               <h3 class="card-title">${c.name_ko} (${c.code})</h3>
               <div class="card-sub">${c.name}</div>
             </div>
             <div class="score-pill">
               <small>종합점수</small>
               <strong>${c.score !== null ? c.score : "-"}</strong>
+              ${scoreDetail}
             </div>
           </div>
 
@@ -443,12 +494,13 @@ function renderResults(data) {
       const wage = c.minimum_wage && c.minimum_wage.value !== null ? `$${c.minimum_wage.value.toLocaleString()}` : `<span class="null-text">null</span>`;
       const temp = c.temporary_employment && c.temporary_employment.rate !== null ? `${c.temporary_employment.rate}%` : `<span class="null-text">null</span>`;
       const scoreDiff = formatDiffBadge(vs.score_diff, "점", false);
+      const bonusCell = c.wh_bonus_applied > 0 ? `<span class="wh-bonus-tag">+${c.wh_bonus_applied}점</span>` : "";
       const noteText = c.notes && c.notes.length > 0 ? c.notes.join(" / ") : "정상";
 
       return `
         <tr>
           <td><strong>${idx + 1}</strong></td>
-          <td>${c.name_ko} (${c.code})</td>
+          <td>${c.name_ko} (${c.code}) ${bonusCell}</td>
           <td><strong>${c.score !== null ? c.score : "-"}</strong> ${scoreDiff}</td>
           <td>${unemp}</td>
           <td>${emp}</td>
