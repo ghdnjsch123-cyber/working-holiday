@@ -66,6 +66,7 @@ def api_compare():
         return jsonify({"countries": [], "errors": ["올바른 JSON 요청 형식이 아닙니다."]}), 400
 
     country_codes = payload.get("countries", [])
+    all_oecd = bool(payload.get("all_oecd", False))
     year = str(payload.get("year", "2025")).strip()
     sex = str(payload.get("sex", "_T")).strip()
     wage_unit = str(payload.get("wage_unit", "USD_PPP")).strip()
@@ -73,7 +74,7 @@ def api_compare():
     weights = payload.get("weights")
     temp_preference = str(payload.get("temp_preference", "higher")).strip()
 
-    logger.info("[REQUEST] POST /api/compare countries=%s year=%s", country_codes, year)
+    logger.info("[REQUEST] POST /api/compare all_oecd=%s countries=%s year=%s", all_oecd, country_codes, year)
 
     try:
         result = compare_countries(
@@ -85,6 +86,7 @@ def api_compare():
             pay_period=pay_period,
             weights=weights,
             temp_preference=temp_preference,
+            all_oecd=all_oecd,
         )
         status_code = 400 if (not result["countries"] and result["errors"]) else 200
         logger.info(

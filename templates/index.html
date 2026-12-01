@@ -9,11 +9,14 @@
 <body>
   <header class="hero">
     <div class="container">
-      <div class="hero-badge">OECD 데이터 기반 워킹홀리데이 의사결정</div>
+      <div class="hero-top">
+        <span class="hero-badge">OECD 데이터 기반 · 한국 대비 국가 비교</span>
+        <span class="year-pill" id="active-year-badge">2025년 단일 연도 분석</span>
+      </div>
       <h1>워킹홀리데이 국가 비교 도우미</h1>
       <p class="hero-desc">
-        OECD 청년 실업률·고용 규모, 실질 최저임금(환율/PPP), 청년 임시직 비율 데이터를 비교해
-        나에게 맞는 워홀 국가를 찾아보세요.
+        선택한 <strong>특정 기준 연도</strong>의 OECD 데이터만을 바탕으로, <strong>대한민국(KOR) 대비</strong>
+        각국의 청년 실업률·실질 최저임금·임시직 비율을 비교해 상위 10개국을 추천합니다.
       </p>
       <div class="meta-strip">
         <span>노동시장 기준: 15~29세 (실업률 = 실업자 / 경제활동인구 × 100)</span>
@@ -26,17 +29,20 @@
   <main class="container">
     <section class="panel controls-panel">
       <div class="panel-header">
-        <h2>1. 비교 조건 및 가중치 설정</h2>
+        <div>
+          <h2>1. 기준 연도 및 분석 조건</h2>
+          <p class="panel-sub">연도나 조건을 변경하면 해당 연도 데이터만으로 즉시 재계산됩니다.</p>
+        </div>
         <div class="preset-buttons">
-          <button type="button" class="btn btn-secondary" id="preset-popular">인기 워홀 5국</button>
-          <button type="button" class="btn btn-secondary" id="preset-english">영어권 워홀 4국</button>
-          <button type="button" class="btn btn-ghost" id="btn-clear">선택 초기화</button>
+          <button type="button" class="btn btn-accent" id="preset-all-oecd">한국 대비 OECD 전체 (Top 10)</button>
+          <button type="button" class="btn btn-secondary" id="preset-popular">인기 워홀 5국만</button>
+          <button type="button" class="btn btn-ghost" id="btn-clear">직접 선택 초기화</button>
         </div>
       </div>
 
       <div class="controls-grid">
         <div class="control-group">
-          <label for="select-year">기준 연도</label>
+          <label for="select-year">기준 연도 (단일 연도)</label>
           <select id="select-year"></select>
         </div>
         <div class="control-group">
@@ -96,29 +102,44 @@
         </div>
       </div>
 
-      <div class="country-selector-box">
-        <div class="selector-header">
-          <h3>2. 비교할 국가 선택 (<span id="selected-count">0</span>개국 선택됨)</h3>
-          <label class="toggle-wh">
-            <input type="checkbox" id="filter-wh-only" checked />
-            <span>한국 워킹홀리데이 협정국만 보기</span>
-          </label>
+      <details class="custom-select-accordion">
+        <summary>
+          <span>특정 국가만 직접 골라서 비교하기</span>
+          <span class="summary-meta" id="mode-indicator">현재 모드: 한국 대비 OECD 전체 랭킹</span>
+        </summary>
+        <div class="country-selector-box">
+          <div class="selector-header">
+            <span>선택된 국가: <strong id="selected-count">0</strong>개국</span>
+            <label class="toggle-wh">
+              <input type="checkbox" id="filter-wh-only" checked />
+              <span>한국 워킹홀리데이 협정국만 보기</span>
+            </label>
+          </div>
+          <div id="country-chips" class="country-chips"></div>
+          <div class="action-bar">
+            <button type="button" class="btn btn-primary" id="btn-compare">선택한 국가만 비교하기</button>
+          </div>
         </div>
-        <div id="country-chips" class="country-chips"></div>
-      </div>
-
-      <div class="action-bar">
-        <button type="button" class="btn btn-primary" id="btn-compare">선택 국가 비교하기</button>
-      </div>
+      </details>
     </section>
 
     <div id="error-banner" class="error-banner hidden" role="alert"></div>
 
     <section id="results-section" class="results-section hidden">
+      <div id="korea-baseline-card" class="korea-baseline-card"></div>
       <div id="oecd-ref-bar" class="oecd-ref-bar"></div>
 
-      <h2 class="section-title">국가별 종합 비교 카드</h2>
+      <div class="section-head-row">
+        <div>
+          <h2 class="section-title" id="cards-heading">한국 대비 OECD 상위 10개국</h2>
+          <p class="section-sub" id="cards-subheading"></p>
+        </div>
+      </div>
       <div id="cards-grid" class="cards-grid"></div>
+
+      <div id="expand-wrap" class="expand-wrap hidden">
+        <button type="button" class="btn btn-expand" id="btn-toggle-expand"></button>
+      </div>
 
       <h2 class="section-title">상세 지표 비교표</h2>
       <div class="table-wrap">
@@ -127,7 +148,7 @@
             <tr>
               <th>순위</th>
               <th>국가</th>
-              <th>종합점수</th>
+              <th>종합점수 (한국 대비)</th>
               <th>청년 실업률 (15~29세)</th>
               <th>청년 취업자 규모</th>
               <th id="th-wage">실질 최저임금</th>
