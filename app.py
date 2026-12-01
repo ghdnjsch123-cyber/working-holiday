@@ -1,3 +1,4 @@
+from collections import deque
 import logging
 import os
 
@@ -8,10 +9,25 @@ from data_loader import compare_countries, load_all_datasets
 
 load_dotenv()
 
+LOG_BUFFER = deque(maxlen=120)
+
+
+class MemoryLogHandler(logging.Handler):
+    """최근 백엔드 로그를 메모리에 보관해 /api/logs로 제공한다."""
+
+    def emit(self, record):
+        LOG_BUFFER.append(self.format(record))
+
+
+log_formatter = logging.Formatter("%(asctime)s [%(levelname)s] %(message)s")
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(message)s",
 )
+memory_handler = MemoryLogHandler()
+memory_handler.setFormatter(log_formatter)
+logging.getLogger().addHandler(memory_handler)
+
 logger = logging.getLogger(__name__)
 
 app = Flask(__name__)
@@ -57,6 +73,11 @@ def get_countries():
             "errors": DATASET.get("errors", []),
         }
     )
+
+
+@app.route("/api/logs", methods=["GET"])
+def get_logs():
+    return jsonify({"logs": list(LOG_BUFFER)})
 
 
 @app.route("/api/compare", methods=["POST"])

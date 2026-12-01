@@ -10,8 +10,54 @@ const state = {
 const POPULAR_PRESET = ["AUS", "CAN", "GBR", "JPN", "DEU"];
 const TOP_LIMIT = 10;
 
+function logEvent(tag, message, detail = null, isError = false) {
+  const time = new Date().toLocaleTimeString("ko-KR", { hour12: false });
+  const detailText = detail ? ` ${typeof detail === "string" ? detail : JSON.stringify(detail)}` : "";
+  const line = `${time} [${tag}] ${message}${detailText}`;
+
+  if (isError) {
+    console.error(`[${tag}] ${message}`, detail || "");
+  } else {
+    console.log(`[${tag}] ${message}`, detail || "");
+  }
+
+  const box = document.getElementById("frontend-log-list");
+  if (!box) return;
+  const row = document.createElement("div");
+  row.className = `log-line${isError ? " is-error" : ""}`;
+  row.textContent = line;
+  box.appendChild(row);
+  box.scrollTop = box.scrollHeight;
+}
+
+async function refreshBackendLogs() {
+  try {
+    const res = await fetch("/api/logs");
+    if (!res.ok) return;
+    const data = await res.json();
+    const box = document.getElementById("backend-log-list");
+    if (!box) return;
+    box.innerHTML = (data.logs || [])
+      .map((line) => {
+        const errCls = line.includes("[ERROR]") ? " is-error" : "";
+        return `<div class="log-line${errCls}">${escapeHtml(line)}</div>`;
+      })
+      .join("");
+    box.scrollTop = box.scrollHeight;
+  } catch (_) {
+    // 로그 조회 실패 시 화면 동작에는 영향 주지 않음
+  }
+}
+
+function escapeHtml(str) {
+  return String(str)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+}
+
 document.addEventListener("DOMContentLoaded", () => {
-  console.log("[PAGE] 페이지 로드 완료");
+  logEvent("PAGE", "페이지 로드 완료");
   bindEvents();
   initCountries();
 });
@@ -79,6 +125,23 @@ function bindEvents() {
       renderResults(state.lastData);
     }
   });
+
+  document.getElementById("btn-clear-logs").addEventListener("click", () => {
+    document.getElementById("frontend-log-list").innerHTML = "";
+    document.getElementById("backend-log-list").innerHTML = "";
+  });
+
+  document.getElementById("btn-copy-logs").addEventListener("click", async () => {
+    const fe = document.getElementById("frontend-log-list").innerText;
+    const be = document.getElementById("backend-log-list").innerText;
+    const combined = `=== Frontend Logs ===\n${fe}\n\n=== Backend Logs ===\n${be}`;
+    try {
+      await navigator.clipboard.writeText(combined);
+      logEvent("LOG", "실시간 로그를 클립보드에 복사했습니다.");
+    } catch (_) {
+      logEvent("ERROR", "클립보드 복사에 실패했습니다.", null, true);
+    }
+  });
 }
 
 function updateModeIndicator() {
@@ -107,7 +170,7 @@ async function initCountries() {
       yearSelect.value = "2025";
     }
 
-    console.log(`[INIT] 국가 목록 로드 완료 (총 ${state.allCountries.length}개국)`);
+    logEvent("INIT", `국가 목록 로드 완료 (총 ${state.allCountries.length}개국)`);
     state.selectedCodes = new Set(
       state.allCountries.filter((c) => c.code !== "KOR").map((c) => c.code)
     );
@@ -115,7 +178,7 @@ async function initCountries() {
     updateModeIndicator();
     runComparison();
   } catch (err) {
-    console.error("[ERROR] 요청 또는 렌더링 중 오류 발생", err);
+    logEvent("ERROR", "요청 또는 렌더링 중 오류 발생", err.message, true);
     showError([err.message]);
   }
 }
@@ -171,14 +234,13 @@ async function runComparison() {
 
   document.getElementById("active-year-badge").textContent = `${year}년 단일 연도 분석`;
 
-  console.log("[COMPARE] 국가 비교 요청 시작", {
+  logEvent("COMPARE", "국가 비교 요청 시작", {
     allOecdMode: state.allOecdMode,
-    countries,
+    count: state.allOecdMode ? "ALL" : countries.length,
     year,
     sex,
     wageUnit,
     payPeriod,
-    weights,
   });
 
   if (!state.allOecdMode && countries.length === 0) {
@@ -204,20 +266,22 @@ async function runComparison() {
       }),
     });
     const data = await res.json();
-    console.log(`[DATA] 비교 데이터 수신 완료 (국가 수=${(data.countries || []).length}, 에러 수=${(data.errors || []).length})`);
+    logEvent("DATA", `비교 데이터 수신 완료 (국가 수=${(data.countries || []).length}, 에러 수=${(data.errors || []).length})`);
 
     if (data.errors && data.errors.length > 0) {
       showError(data.errors);
     }
 
     if (!res.ok) {
+      refreshBackendLogs();
       return;
     }
 
     state.lastData = data;
     renderResults(data);
+    refreshBackendLogs();
   } catch (err) {
-    console.error("[ERROR] 요청 또는 렌더링 중 오류 발생", err);
+    logEvent("ERROR", "요청 또는 렌더링 중 오류 발생", err.message, true);
     showError(["서버와 통신하는 중 오류가 발생했습니다."]);
   }
 }
@@ -396,7 +460,7 @@ function renderResults(data) {
     })
     .join("");
 
-  console.log("[RENDER] 비교 카드 및 차트/표 렌더링 완료");
+  logEvent("RENDER", "비교 카드 및 차트/표 렌더링 완료");
 }
 
 function showError(messages) {

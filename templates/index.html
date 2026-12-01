@@ -160,6 +160,29 @@
         </table>
       </div>
     </section>
+
+    <section class="panel log-panel" aria-label="실시간 로그">
+      <div class="panel-header">
+        <div>
+          <h2>실시간 실행 로그</h2>
+          <p class="panel-sub">Frontend 동작 로그와 Backend(Flask) 처리 로그를 실시간으로 확인합니다.</p>
+        </div>
+        <div class="preset-buttons">
+          <button type="button" class="btn btn-secondary" id="btn-copy-logs">로그 복사</button>
+          <button type="button" class="btn btn-ghost" id="btn-clear-logs">화면 지우기</button>
+        </div>
+      </div>
+      <div class="log-grid">
+        <div class="log-box-wrap">
+          <div class="log-box-title">Frontend 로그</div>
+          <div id="frontend-log-list" class="log-box"></div>
+        </div>
+        <div class="log-box-wrap">
+          <div class="log-box-title">Backend 로그 (Flask)</div>
+          <div id="backend-log-list" class="log-box"></div>
+        </div>
+      </div>
+    </section>
   </main>
 
   <footer class="footer">
