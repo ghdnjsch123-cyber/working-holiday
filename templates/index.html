@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>워킹홀리데이 국가 비교 &amp; 의사결정 도우미</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+</head>
+<body>
+  <header class="hero">
+    <div class="container">
+      <div class="hero-badge">OECD 데이터 기반 워킹홀리데이 의사결정</div>
+      <h1>워킹홀리데이 국가 비교 도우미</h1>
+      <p class="hero-desc">
+        OECD 청년 실업률·고용 규모, 실질 최저임금(환율/PPP), 청년 임시직 비율 데이터를 비교해
+        나에게 맞는 워홀 국가를 찾아보세요.
+      </p>
+      <div class="meta-strip">
+        <span>노동시장 기준: 15~29세 (실업률 = 실업자 / 경제활동인구 × 100)</span>
+        <span>임시직 비율: 15~24세 임금근로자</span>
+        <span>최저임금: 2025년 불변가격 기준</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="panel controls-panel">
+      <div class="panel-header">
+        <h2>1. 비교 조건 및 가중치 설정</h2>
+        <div class="preset-buttons">
+          <button type="button" class="btn btn-secondary" id="preset-popular">인기 워홀 5국</button>
+          <button type="button" class="btn btn-secondary" id="preset-english">영어권 워홀 4국</button>
+          <button type="button" class="btn btn-ghost" id="btn-clear">선택 초기화</button>
+        </div>
+      </div>
+
+      <div class="controls-grid">
+        <div class="control-group">
+          <label for="select-year">기준 연도</label>
+          <select id="select-year"></select>
+        </div>
+        <div class="control-group">
+          <label for="select-sex">청년 성별</label>
+          <select id="select-sex">
+            <option value="_T" selected>전체 (Total)</option>
+            <option value="F">여성 (Female)</option>
+            <option value="M">남성 (Male)</option>
+          </select>
+        </div>
+        <div class="control-group">
+          <label for="select-wage-unit">최저임금 기준</label>
+          <select id="select-wage-unit">
+            <option value="USD_PPP" selected>구매력평가 (USD PPP · 물가 반영)</option>
+            <option value="USD_EXC">시장 환율 (USD EXC · 명목 환전)</option>
+          </select>
+        </div>
+        <div class="control-group">
+          <label for="select-pay-period">급여 주기</label>
+          <select id="select-pay-period">
+            <option value="H" selected>시급 (Hourly)</option>
+            <option value="A">연봉 (Annual)</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="weights-box">
+        <div class="weights-header">
+          <h3>나만의 우선순위 가중치</h3>
+          <select id="select-temp-pref" aria-label="임시직 비율 해석">
+            <option value="higher" selected>임시직 비율이 높을수록 가점 (단기/아르바이트 기회)</option>
+            <option value="lower">임시직 비율이 낮을수록 가점 (고용 안정성 선호)</option>
+          </select>
+        </div>
+        <div class="weights-grid">
+          <div class="weight-item">
+            <div class="weight-label">
+              <label for="weight-unemp">낮은 청년 실업률</label>
+              <strong id="weight-unemp-val">40%</strong>
+            </div>
+            <input type="range" id="weight-unemp" min="0" max="100" step="5" value="40" />
+          </div>
+          <div class="weight-item">
+            <div class="weight-label">
+              <label for="weight-wage">높은 실질 최저임금</label>
+              <strong id="weight-wage-val">40%</strong>
+            </div>
+            <input type="range" id="weight-wage" min="0" max="100" step="5" value="40" />
+          </div>
+          <div class="weight-item">
+            <div class="weight-label">
+              <label for="weight-temp">청년 임시직 비율</label>
+              <strong id="weight-temp-val">20%</strong>
+            </div>
+            <input type="range" id="weight-temp" min="0" max="100" step="5" value="20" />
+          </div>
+        </div>
+      </div>
+
+      <div class="country-selector-box">
+        <div class="selector-header">
+          <h3>2. 비교할 국가 선택 (<span id="selected-count">0</span>개국 선택됨)</h3>
+          <label class="toggle-wh">
+            <input type="checkbox" id="filter-wh-only" checked />
+            <span>한국 워킹홀리데이 협정국만 보기</span>
+          </label>
+        </div>
+        <div id="country-chips" class="country-chips"></div>
+      </div>
+
+      <div class="action-bar">
+        <button type="button" class="btn btn-primary" id="btn-compare">선택 국가 비교하기</button>
+      </div>
+    </section>
+
+    <div id="error-banner" class="error-banner hidden" role="alert"></div>
+
+    <section id="results-section" class="results-section hidden">
+      <div id="oecd-ref-bar" class="oecd-ref-bar"></div>
+
+      <h2 class="section-title">국가별 종합 비교 카드</h2>
+      <div id="cards-grid" class="cards-grid"></div>
+
+      <h2 class="section-title">상세 지표 비교표</h2>
+      <div class="table-wrap">
+        <table class="compare-table">
+          <thead>
+            <tr>
+              <th>순위</th>
+              <th>국가</th>
+              <th>종합점수</th>
+              <th>청년 실업률 (15~29세)</th>
+              <th>청년 취업자 규모</th>
+              <th id="th-wage">실질 최저임금</th>
+              <th>청년 임시직 비율 (15~24세)</th>
+              <th>비고</th>
+            </tr>
+          </thead>
+          <tbody id="table-body"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container">
+      Working Holiday Country Comparator · 데이터 출처: OECD (LFS, Real Minimum Wages, Temporary Employment)
+    </div>
+  </footer>
+
+  <script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>

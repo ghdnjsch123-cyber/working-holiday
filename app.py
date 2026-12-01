@@ -1,0 +1,103 @@
+import logging
+import os
+
+from dotenv import load_dotenv
+from flask import Flask, jsonify, render_template, request
+
+from data_loader import compare_countries, load_all_datasets
+
+load_dotenv()
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(message)s",
+)
+logger = logging.getLogger(__name__)
+
+app = Flask(__name__)
+DATA_DIR = os.getenv("DATA_DIR", "data")
+DATASET = load_all_datasets(DATA_DIR)
+
+
+@app.route("/", methods=["GET"])
+def index():
+    return render_template("index.html")
+
+
+@app.route("/health", methods=["GET"])
+def health():
+    files_status = DATASET.get("files_status", {})
+    all_loaded = bool(files_status) and all(
+        info.get("loaded", False) for info in files_status.values()
+    )
+    status_code = 200 if all_loaded else 500
+    return jsonify(
+        {
+            "status": "ok" if all_loaded else "degraded",
+            "data_dir": DATA_DIR,
+            "files": files_status,
+            "country_count": len(DATASET.get("countries", {})),
+            "years": DATASET.get("years", []),
+            "errors": DATASET.get("errors", []),
+        }
+    ), status_code
+
+
+@app.route("/api/countries", methods=["GET"])
+def get_countries():
+    countries = sorted(
+        DATASET.get("countries", {}).values(),
+        key=lambda c: (not c["is_wh_partner"], c["name_ko"]),
+    )
+    return jsonify(
+        {
+            "countries": countries,
+            "years": DATASET.get("years", []),
+            "total": len(countries),
+            "errors": DATASET.get("errors", []),
+        }
+    )
+
+
+@app.route("/api/compare", methods=["POST"])
+def api_compare():
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify({"countries": [], "errors": ["올바른 JSON 요청 형식이 아닙니다."]}), 400
+
+    country_codes = payload.get("countries", [])
+    year = str(payload.get("year", "2025")).strip()
+    sex = str(payload.get("sex", "_T")).strip()
+    wage_unit = str(payload.get("wage_unit", "USD_PPP")).strip()
+    pay_period = str(payload.get("pay_period", "H")).strip()
+    weights = payload.get("weights")
+    temp_preference = str(payload.get("temp_preference", "higher")).strip()
+
+    logger.info("[REQUEST] POST /api/compare countries=%s year=%s", country_codes, year)
+
+    try:
+        result = compare_countries(
+            DATASET,
+            country_codes=country_codes,
+            year=year,
+            sex=sex,
+            wage_unit=wage_unit,
+            pay_period=pay_period,
+            weights=weights,
+            temp_preference=temp_preference,
+        )
+        status_code = 400 if (not result["countries"] and result["errors"]) else 200
+        logger.info(
+            "[RESPONSE] 반환 완료 (성공 수=%d, 에러 개수=%d)",
+            len(result["countries"]),
+            len(result["errors"]),
+        )
+        return jsonify(result), status_code
+    except Exception:
+        logger.exception("[ERROR] /api/compare 처리 실패")
+        return jsonify({"countries": [], "errors": ["서버 내부 데이터 처리 중 오류가 발생했습니다."]}), 500
+
+
+if __name__ == "__main__":
+    debug_mode = os.getenv("FLASK_DEBUG", "false").lower() == "true"
+    app.run(host="127.0.0.1", port=5000, debug=debug_mode)

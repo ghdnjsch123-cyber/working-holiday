@@ -1,0 +1,421 @@
+import csv
+import logging
+import os
+
+logger = logging.getLogger(__name__)
+
+# OECD 집계 지역 코드 (개별 국가 비교 목록에서 분리)
+AGGREGATE_CODES = {"OECD", "EU27", "EU19OECD", "EU22OECD", "G7"}
+
+# 대한민국 워킹홀리데이 협정 주요 OECD 국가 코드
+WORKING_HOLIDAY_PARTNERS = {
+    "AUS", "AUT", "BEL", "CAN", "CHE", "CHL", "CZE", "DEU",
+    "DNK", "ESP", "EST", "FRA", "GBR", "HUN", "IRL", "ISR",
+    "ITA", "JPN", "LUX", "NLD", "NOR", "NZL", "POL", "PRT",
+    "SVK", "SWE",
+}
+
+COUNTRY_NAMES_KO = {
+    "AUS": "호주",
+    "AUT": "오스트리아",
+    "BEL": "벨기에",
+    "CAN": "캐나다",
+    "CHE": "스위스",
+    "CHL": "칠레",
+    "COL": "콜롬비아",
+    "CRI": "코스타리카",
+    "CZE": "체코",
+    "DEU": "독일",
+    "DNK": "덴마크",
+    "ESP": "스페인",
+    "EST": "에스토니아",
+    "FIN": "핀란드",
+    "FRA": "프랑스",
+    "GBR": "영국",
+    "GRC": "그리스",
+    "HUN": "헝가리",
+    "IRL": "아일랜드",
+    "ISL": "아이슬란드",
+    "ISR": "이스라엘",
+    "ITA": "이탈리아",
+    "JPN": "일본",
+    "KOR": "한국",
+    "LTU": "리투아니아",
+    "LUX": "룩셈부르크",
+    "LVA": "라트비아",
+    "MEX": "멕시코",
+    "NLD": "네덜란드",
+    "NOR": "노르웨이",
+    "NZL": "뉴질랜드",
+    "POL": "폴란드",
+    "PRT": "포르투갈",
+    "SVK": "슬로바키아",
+    "SVN": "슬로베니아",
+    "SWE": "스웨덴",
+    "TUR": "튀르키예",
+    "USA": "미국",
+}
+
+
+def _parse_float(value):
+    """문자열에서 콤마와 공백을 제거하고 float으로 변환한다. 실패 시 None 반환."""
+    if value is None:
+        return None
+    cleaned = str(value).replace(",", "").strip()
+    if not cleaned:
+        return None
+    try:
+        return float(cleaned)
+    except ValueError:
+        return None
+
+
+def _read_csv_rows(filepath, required_columns):
+    """CSV 파일을 읽어 dict 리스트로 반환하며 필수 컬럼 존재 여부를 검증한다."""
+    if not os.path.exists(filepath):
+        raise FileNotFoundError(f"CSV 파일을 찾을 수 없습니다: {filepath}")
+
+    with open(filepath, "r", encoding="utf-8-sig", newline="") as fp:
+        reader = csv.DictReader(fp)
+        fieldnames = reader.fieldnames or []
+        missing = [col for col in required_columns if col not in fieldnames]
+        if missing:
+            raise ValueError(
+                f"CSV 컬럼 구조가 일치하지 않습니다 ({os.path.basename(filepath)}): 누락 컬럼 {missing}"
+            )
+        rows = list(reader)
+
+    logger.info("[LOAD] CSV 파싱 완료 (파일명=%s, 행 수=%d)", os.path.basename(filepath), len(rows))
+    return rows
+
+
+def load_all_datasets(data_dir="data"):
+    """
+    data_dir 내의 OECD CSV 3종을 로드·정제하여 인메모리 딕셔너리로 반환한다.
+    개별 파일 오류가 발생해도 전체 서버가 죽지 않도록 errors 리스트에 기록한다.
+    """
+    logger.info("[BOOT] CSV 데이터 파일 확인 시작 (data_dir=%s)", data_dir)
+
+    dataset = {
+        "countries": {},      # code -> {"code", "name", "name_ko", "is_wh_partner", "has_min_wage"}
+        "aggregates": {},     # 집계 지역 코드 메타데이터
+        "years": set(),
+        "lfs": {},            # (code, year, sex) -> {"EMP": float, "UNE": float, "LF": float}
+        "min_wage": {},       # (code, year, unit, pay_period) -> {"value": float, "price_base_year": str}
+        "temp_emp": {},       # (code, year) -> float
+        "files_status": {},
+        "errors": [],
+    }
+
+    def register_area(code, name):
+        if not code:
+            return
+        target = dataset["aggregates"] if code in AGGREGATE_CODES else dataset["countries"]
+        if code not in target:
+            target[code] = {
+                "code": code,
+                "name": name or code,
+                "name_ko": COUNTRY_NAMES_KO.get(code, name or code),
+                "is_wh_partner": code in WORKING_HOLIDAY_PARTNERS,
+                "has_min_wage": False,
+            }
+
+    # 1. 청년 노동시장 데이터 (lfs_youth.csv)
+    lfs_path = os.path.join(data_dir, "lfs_youth.csv")
+    try:
+        lfs_rows = _read_csv_rows(
+            lfs_path,
+            ["REF_AREA", "Reference area", "SEX", "AGE", "LABOUR_FORCE_STATUS", "TIME_PERIOD", "OBS_VALUE"],
+        )
+        for row in lfs_rows:
+            if row.get("AGE") != "Y15T29":
+                continue
+            code = row.get("REF_AREA", "").strip()
+            name = row.get("Reference area", "").strip()
+            year = row.get("TIME_PERIOD", "").strip()
+            sex = row.get("SEX", "").strip()
+            status = row.get("LABOUR_FORCE_STATUS", "").strip()
+            val = _parse_float(row.get("OBS_VALUE"))
+            if not (code and year and sex and status):
+                continue
+            register_area(code, name)
+            dataset["years"].add(year)
+            if val is not None:
+                bucket = dataset["lfs"].setdefault((code, year, sex), {})
+                bucket[status] = val
+        dataset["files_status"]["lfs_youth.csv"] = {"loaded": True, "rows": len(lfs_rows)}
+    except Exception as exc:
+        logger.exception("[ERROR] 청년 노동시장 CSV 로드 실패")
+        dataset["files_status"]["lfs_youth.csv"] = {"loaded": False, "error": str(exc)}
+        dataset["errors"].append(f"청년 노동시장 데이터(lfs_youth.csv) 로드 실패: {exc}")
+
+    # 2. 실질 최저임금 데이터 (min_wage.csv)
+    mw_path = os.path.join(data_dir, "min_wage.csv")
+    try:
+        mw_rows = _read_csv_rows(
+            mw_path,
+            ["REF_AREA", "Reference area", "UNIT_MEASURE", "PAY_PERIOD", "TIME_PERIOD", "OBS_VALUE", "BASE_PER"],
+        )
+        for row in mw_rows:
+            code = row.get("REF_AREA", "").strip()
+            name = row.get("Reference area", "").strip()
+            year = row.get("TIME_PERIOD", "").strip()
+            unit = row.get("UNIT_MEASURE", "").strip()
+            pay_period = row.get("PAY_PERIOD", "").strip()
+            base_per = row.get("BASE_PER", "").strip() or "2025"
+            val = _parse_float(row.get("OBS_VALUE"))
+            if not (code and year and unit and pay_period):
+                continue
+            register_area(code, name)
+            dataset["years"].add(year)
+            if val is not None:
+                dataset["min_wage"][(code, year, unit, pay_period)] = {
+                    "value": round(val, 2),
+                    "price_base_year": base_per,
+                }
+                if code in dataset["countries"]:
+                    dataset["countries"][code]["has_min_wage"] = True
+        dataset["files_status"]["min_wage.csv"] = {"loaded": True, "rows": len(mw_rows)}
+    except Exception as exc:
+        logger.exception("[ERROR] 최저임금 CSV 로드 실패")
+        dataset["files_status"]["min_wage.csv"] = {"loaded": False, "error": str(exc)}
+        dataset["errors"].append(f"실질 최저임금 데이터(min_wage.csv) 로드 실패: {exc}")
+
+    # 3. 청년 임시직 비율 데이터 (temp_emp.csv)
+    temp_path = os.path.join(data_dir, "temp_emp.csv")
+    try:
+        temp_rows = _read_csv_rows(
+            temp_path,
+            ["REF_AREA", "Reference area", "AGE", "TIME_PERIOD", "OBS_VALUE"],
+        )
+        for row in temp_rows:
+            if row.get("AGE") != "Y15T24":
+                continue
+            code = row.get("REF_AREA", "").strip()
+            name = row.get("Reference area", "").strip()
+            year = row.get("TIME_PERIOD", "").strip()
+            val = _parse_float(row.get("OBS_VALUE"))
+            if not (code and year):
+                continue
+            register_area(code, name)
+            dataset["years"].add(year)
+            if val is not None:
+                dataset["temp_emp"][(code, year)] = round(val, 2)
+        dataset["files_status"]["temp_emp.csv"] = {"loaded": True, "rows": len(temp_rows)}
+    except Exception as exc:
+        logger.exception("[ERROR] 임시직 비율 CSV 로드 실패")
+        dataset["files_status"]["temp_emp.csv"] = {"loaded": False, "error": str(exc)}
+        dataset["errors"].append(f"청년 임시직 비율 데이터(temp_emp.csv) 로드 실패: {exc}")
+
+    dataset["years"] = sorted(dataset["years"], reverse=True)
+    return dataset
+
+
+def _build_labor_market(lfs_entry):
+    """EMP, UNE, LF 원시값으로부터 청년 실업률 및 취업 비중을 계산한다."""
+    if not lfs_entry:
+        return None
+    emp = lfs_entry.get("EMP")
+    une = lfs_entry.get("UNE")
+    lf = lfs_entry.get("LF")
+
+    unemployment_rate = round((une / lf) * 100, 2) if (lf and lf > 0 and une is not None) else None
+    employment_share = round((emp / lf) * 100, 2) if (lf and lf > 0 and emp is not None) else None
+
+    return {
+        "age_group": "15-29",
+        "employed_thousands": round(emp, 2) if emp is not None else None,
+        "unemployed_thousands": round(une, 2) if une is not None else None,
+        "labour_force_thousands": round(lf, 2) if lf is not None else None,
+        "unemployment_rate": unemployment_rate,
+        "employment_share_in_lf": employment_share,
+    }
+
+
+def _min_max_range(values):
+    """비어 있지 않은 숫자 리스트의 (최솟값, 최댓값)을 반환한다."""
+    valid = [v for v in values if v is not None]
+    if not valid:
+        return None, None
+    return min(valid), max(valid)
+
+
+def _normalize_score(val, min_v, max_v, higher_is_better=True):
+    """0~100 범위로 정규화한다."""
+    if val is None or min_v is None or max_v is None:
+        return None
+    if max_v == min_v:
+        return 50.0
+    ratio = (val - min_v) / (max_v - min_v)
+    if not higher_is_better:
+        ratio = 1.0 - ratio
+    return max(0.0, min(100.0, ratio * 100.0))
+
+
+def compare_countries(
+    dataset,
+    country_codes,
+    year="2025",
+    sex="_T",
+    wage_unit="USD_PPP",
+    pay_period="H",
+    weights=None,
+    temp_preference="higher",
+):
+    """
+    선택된 국가들의 연도/성별/임금 조건에 따른 지표를 통합하고
+    전체 OECD 국가 분포 대비 0~100 점수를 계산하여 규격 JSON으로 반환한다.
+    """
+    errors = list(dataset.get("errors", []))
+
+    if not country_codes:
+        return {
+            "year": year,
+            "sex": sex,
+            "wage_unit": wage_unit,
+            "pay_period": pay_period,
+            "countries": [],
+            "errors": errors + ["비교할 국가를 최소 1개 이상 선택해 주세요."],
+        }
+
+    default_weights = {"unemployment": 40.0, "min_wage": 40.0, "temp_emp": 20.0}
+    w_cfg = dict(default_weights)
+    if isinstance(weights, dict):
+        for key in default_weights:
+            parsed = _parse_float(weights.get(key))
+            if parsed is not None and parsed >= 0:
+                w_cfg[key] = parsed
+
+    if sum(w_cfg.values()) <= 0:
+        errors.append("가중치 합계는 0보다 커야 합니다. 기본 가중치(40:40:20)로 계산합니다.")
+        w_cfg = default_weights
+
+    # 전체 개별 OECD 국가 분포 기준 min/max 계산 (공정한 0~100 정규화용)
+    all_codes = list(dataset["countries"].keys())
+    all_unemp = []
+    all_wages = []
+    all_temps = []
+
+    for c in all_codes:
+        lm = _build_labor_market(dataset["lfs"].get((c, year, sex)))
+        if lm and lm["unemployment_rate"] is not None:
+            all_unemp.append(lm["unemployment_rate"])
+        mw = dataset["min_wage"].get((c, year, wage_unit, pay_period))
+        if mw and mw["value"] is not None:
+            all_wages.append(mw["value"])
+        te = dataset["temp_emp"].get((c, year))
+        if te is not None:
+            all_temps.append(te)
+
+    u_min, u_max = _min_max_range(all_unemp)
+    w_min, w_max = _min_max_range(all_wages)
+    t_min, t_max = _min_max_range(all_temps)
+
+    results = []
+    seen = set()
+    for raw_code in country_codes:
+        code = str(raw_code).strip().upper()
+        if not code or code in seen:
+            continue
+        seen.add(code)
+
+        meta = dataset["countries"].get(code) or dataset["aggregates"].get(code)
+        if not meta:
+            errors.append(f"존재하지 않는 국가 코드입니다: {code}")
+            continue
+
+        notes = []
+        labor_market = _build_labor_market(dataset["lfs"].get((code, year, sex)))
+        if not labor_market:
+            notes.append(f"{year}년 청년 노동시장(15~29세) 데이터가 없습니다.")
+
+        mw_entry = dataset["min_wage"].get((code, year, wage_unit, pay_period))
+        if mw_entry:
+            minimum_wage = {
+                "value": mw_entry["value"],
+                "unit": wage_unit,
+                "pay_period": pay_period,
+                "price_base_year": mw_entry["price_base_year"],
+            }
+        else:
+            minimum_wage = {
+                "value": None,
+                "unit": wage_unit,
+                "pay_period": pay_period,
+                "price_base_year": "2025",
+            }
+            if not meta["has_min_wage"]:
+                notes.append("법정 최저임금 제도가 없는 국가입니다 (null 처리).")
+            else:
+                notes.append(f"{year}년 최저임금 데이터가 없습니다.")
+
+        temp_rate = dataset["temp_emp"].get((code, year))
+        if temp_rate is None:
+            notes.append(f"{year}년 청년 임시직 비율(15~24세) 데이터가 없습니다.")
+
+        # 지표별 정규화 점수 (0~100) 및 가용 가중치 합산
+        sub_scores = {
+            "unemployment": _normalize_score(
+                labor_market["unemployment_rate"] if labor_market else None,
+                u_min,
+                u_max,
+                higher_is_better=False,
+            ),
+            "min_wage": _normalize_score(
+                minimum_wage["value"],
+                w_min,
+                w_max,
+                higher_is_better=True,
+            ),
+            "temp_emp": _normalize_score(
+                temp_rate,
+                t_min,
+                t_max,
+                higher_is_better=(temp_preference != "lower"),
+            ),
+        }
+
+        weighted_sum = 0.0
+        active_weight = 0.0
+        for key, sub in sub_scores.items():
+            if sub is not None and w_cfg[key] > 0:
+                weighted_sum += sub * w_cfg[key]
+                active_weight += w_cfg[key]
+
+        final_score = round(weighted_sum / active_weight, 1) if active_weight > 0 else None
+
+        results.append(
+            {
+                "code": code,
+                "name": meta["name"],
+                "name_ko": meta["name_ko"],
+                "is_wh_partner": meta["is_wh_partner"],
+                "has_min_wage": meta["has_min_wage"],
+                "labor_market": labor_market,
+                "minimum_wage": minimum_wage,
+                "temporary_employment": {
+                    "age_group": "15-24",
+                    "rate": temp_rate,
+                },
+                "score": final_score,
+                "notes": notes,
+            }
+        )
+
+    # 점수 높은 순 정렬 (점수 없는 국가는 뒤로)
+    results.sort(key=lambda item: (item["score"] is not None, item["score"] or -1), reverse=True)
+
+    logger.info("[CALC] 지표 정제 및 점수 계산 완료 (대상 국가 수=%d)", len(results))
+    return {
+        "year": year,
+        "sex": sex,
+        "wage_unit": wage_unit,
+        "pay_period": pay_period,
+        "oecd_reference": {
+            "unemployment_rate_avg": round(sum(all_unemp) / len(all_unemp), 2) if all_unemp else None,
+            "min_wage_avg": round(sum(all_wages) / len(all_wages), 2) if all_wages else None,
+            "temp_emp_avg": round(sum(all_temps) / len(all_temps), 2) if all_temps else None,
+        },
+        "countries": results,
+        "errors": errors,
+    }
