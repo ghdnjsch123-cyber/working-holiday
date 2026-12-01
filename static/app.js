@@ -41,7 +41,11 @@ function bindEvents() {
   document.getElementById("preset-all-oecd").addEventListener("click", () => {
     state.allOecdMode = true;
     state.expanded = false;
+    state.selectedCodes = new Set(
+      state.allCountries.filter((c) => c.code !== "KOR").map((c) => c.code)
+    );
     updateModeIndicator();
+    renderCountryChips();
     runComparison();
   });
 
@@ -104,6 +108,9 @@ async function initCountries() {
     }
 
     console.log(`[INIT] 국가 목록 로드 완료 (총 ${state.allCountries.length}개국)`);
+    state.selectedCodes = new Set(
+      state.allCountries.filter((c) => c.code !== "KOR").map((c) => c.code)
+    );
     renderCountryChips();
     updateModeIndicator();
     runComparison();
@@ -135,11 +142,13 @@ function renderCountryChips() {
   container.querySelectorAll(".country-chip").forEach((btn) => {
     btn.addEventListener("click", () => {
       const code = btn.dataset.code;
+      state.allOecdMode = false;
       if (state.selectedCodes.has(code)) {
         state.selectedCodes.delete(code);
       } else {
         state.selectedCodes.add(code);
       }
+      updateModeIndicator();
       renderCountryChips();
     });
   });
